@@ -243,16 +243,24 @@ All optional. `.env.example` explains each. After a change: `dc up -d api worker
 
 ## Measured
 
-<!-- MEASURED: fill in from docs/operations/failure-matrix/<date>-e2-after.md (#232) -->
-
-Before this design, 8 of 32 failure scenarios passed ([baseline](failure-matrix/2027-01-01-e2-baseline.md)).
+On GitHub's machines with 4 CPUs and a fake Azure, so the speeds compare versions and settings and do not predict production. Each number is the median of 3 runs. [All of it](failure-matrix/2027-01-02-e2-after.md), and [before this design](failure-matrix/2027-01-01-e2-baseline.md).
 
 | Question | Result |
 |---|---|
-| Failure scenarios that pass | _to be measured_ |
-| Ten Reports at once, before and after | _to be measured_ |
-| Two lanes, with the same number of places | _to be measured_ |
-| The repair check | _to be measured_ |
-| Half an hour's outage with 10 Reports | With the breakers none needed a Retry; without, all 10 did (one run, #219). _Median of 3: to be measured_ |
+| Failure scenarios that pass | 36 of 36, in every run. Before: 8 of 32. The slowest to recover takes 5 minutes: RabbitMQ has lost its messages (F5b) |
+| Ten Reports at once, before and after | 10.0 and 15.7 Reports a minute (+63%). 95% are done within 60 s and 38 s (-39%). The target was: not more than 5% slower |
+| Two lanes, 4 places both times | Ten at once: 23.8 without and 22.0 with (-7%), 95% within 25.1 s and 27.1 s (+8%): worse. 20 at once: no clear difference. An upload during a Batch: 8.6 s and 7.7 s (-8%): better. **Decision open**; they are off |
+| The repair check | No clear difference in speed, and every scenario passes without it too. **Decision open**; it is on |
+| Half an hour's outage with 10 Reports | With the circuit breakers none needed a Retry, and no step more than 2 attempts. Without them all 10 did, after 5 attempts. So the breakers stay |
 
-To measure again: `scripts/measure_processing.py`, on GitHub as the workflow "Measure processing" (no Azure, no cost). It compares the runs in pairs, as both sides of a run have the same machine, and says better or worse only if all three agree and the median change is more than 5%. Three runs are weak evidence.
+To measure again: `scripts/measure_processing.py`, on GitHub as the workflow "Measure processing" (no Azure, no cost). It compares the runs in pairs, as both sides of a run have the same machine, and says better or worse only if all three agree and the median change is more than 5%. Three runs are weak evidence: three that differ only by chance agree in direction one time in four.
+
+### The deploy, rehearsed
+
+On 2027-01-01 the [release checklist](release-checklist.md#deploy-it-in-this-order) was carried out on GitHub, with images built from the release before this one (`ea1b6e96`) and from this one, on **made-up data**: a handful of small Reports, and a fake Azure. All of it passed:
+
+- **Deploy with nothing waiting**: no Processing run began in the 6 minutes after the start, which is longer than the repair check's interval. No PDF was sent, and the finished steps (108) and figures (76) were the same as before. The log held none of the errors of step 12. The two optional backfills filed 2 of 2 Reports and left the number of figures as it was. A new upload was complete after 32 s.
+- **Roll back** with a Batch and a Report at work: `close-open-steps` listed the unfinished Report, the old release started on schema `0040`, finished that Report from the printed steps and read a new one.
+- **Forward again**, with a step cut off and its old message still waiting: the message took that Report up from its step, and it was completed. No other Report got a Processing run.
+
+`migrate` took 7 s, with the start of its container. That says little about a large database, and nothing was learned about the owner's own data.

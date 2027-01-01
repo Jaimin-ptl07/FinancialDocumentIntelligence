@@ -1,0 +1,3294 @@
+{
+  "generated_at": "2027-01-01T21:28:29.138812+00:00",
+  "commit": "18911010",
+  "runs": 3,
+  "machines": {
+    "failures__1": "AMD EPYC 9V45 96-Core Processor, 4 CPUs",
+    "failures__2": "AMD EPYC 7763 64-Core Processor, 4 CPUs",
+    "failures__3": "AMD EPYC 9V45 96-Core Processor, 4 CPUs",
+    "long-outage__1": "AMD EPYC 9V45 96-Core Processor, 4 CPUs",
+    "long-outage__2": "AMD EPYC 9V45 96-Core Processor, 4 CPUs",
+    "long-outage__3": "INTEL(R) XEON(R) PLATINUM 8573C, 4 CPUs",
+    "outages__1": "AMD EPYC 9V74 80-Core Processor, 4 CPUs",
+    "outages__2": "AMD EPYC 9V74 80-Core Processor, 4 CPUs",
+    "outages__3": "AMD EPYC 9V45 96-Core Processor, 4 CPUs",
+    "speed__1": "Intel(R) Xeon(R) 6975P-C, 4 CPUs",
+    "speed__2": "Intel(R) Xeon(R) 6975P-C, 4 CPUs",
+    "speed__3": "Intel(R) Xeon(R) 6975P-C, 4 CPUs"
+  },
+  "order": {
+    "speed__1": [
+      "defaults",
+      "one-lane-4",
+      "two-lanes-4",
+      "no-repair-check",
+      "before"
+    ],
+    "speed__2": [
+      "one-lane-4",
+      "two-lanes-4",
+      "no-repair-check",
+      "before",
+      "defaults"
+    ],
+    "speed__3": [
+      "two-lanes-4",
+      "no-repair-check",
+      "before",
+      "defaults",
+      "one-lane-4"
+    ],
+    "failures__1": [
+      "defaults",
+      "no-repair-check"
+    ],
+    "failures__2": [
+      "no-repair-check",
+      "defaults"
+    ],
+    "failures__3": [
+      "defaults",
+      "no-repair-check"
+    ],
+    "outages__1": [
+      "defaults",
+      "no-repair-check"
+    ],
+    "outages__2": [
+      "no-repair-check",
+      "defaults"
+    ],
+    "outages__3": [
+      "defaults",
+      "no-repair-check"
+    ],
+    "long-outage__1": [
+      "defaults",
+      "no-repair-check"
+    ],
+    "long-outage__2": [
+      "no-repair-check",
+      "defaults"
+    ],
+    "long-outage__3": [
+      "defaults",
+      "no-repair-check"
+    ]
+  },
+  "missing": [],
+  "unnamed": {},
+  "arms": {
+    "defaults": {
+      "what": "as it is shipped: one lane, 2 steps at once",
+      "settings": {
+        "FDI_REPAIR_CHECK_ENABLED": "true"
+      },
+      "workers": 1,
+      "rows": {
+        "P1": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "reports_per_minute": 15.65,
+            "p95_report_seconds": 38.2
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 15.65,
+                "p95_report_seconds": 38.2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 16.288,
+                "p95_report_seconds": 36.7
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 14.688,
+                "p95_report_seconds": 40.7
+              },
+              "failure": null
+            }
+          }
+        },
+        "F13a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "burst_reports_per_minute": 15.023,
+            "burst_p95_report_seconds": 79.2
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 14.853,
+                "burst_p95_report_seconds": 80.0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 15.023,
+                "burst_p95_report_seconds": 79.2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 15.651,
+                "burst_p95_report_seconds": 76.0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F13b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "everyday_report_seconds": 8.5
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.8
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.3
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.5
+              },
+              "failure": null
+            }
+          }
+        },
+        "F1": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 57.878,
+          "measures": {
+            "repeated_paid_calls": 0.0,
+            "next_attempt_seconds": 57.3
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 53.098,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 57.3
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 58.923,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 64.5
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 57.878,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 51.3
+              },
+              "failure": null
+            }
+          }
+        },
+        "F2": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 50.25,
+          "measures": {
+            "repeated_paid_calls": 1.0,
+            "next_attempt_seconds": 53.8
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 50.25,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 53.8
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 54.918,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 59.0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 50.164,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 53.4
+              },
+              "failure": null
+            }
+          }
+        },
+        "F3": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 54.702,
+          "measures": {
+            "repeated_paid_calls": 0.0,
+            "next_attempt_seconds": 56.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 54.702,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 56.0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 50.243,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 51.3
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 55.183,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 56.2
+              },
+              "failure": null
+            }
+          }
+        },
+        "F4": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 55.677,
+          "measures": {
+            "repeated_paid_calls": 1.0,
+            "next_attempt_seconds": 56.3,
+            "charges_counted": 2.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 53.357,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 54.2,
+                "charges_counted": 2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 55.677,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 56.3,
+                "charges_counted": 2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 59.094,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 60.1,
+                "charges_counted": 2
+              },
+              "failure": null
+            }
+          }
+        },
+        "F18": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 79.894,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 68.104,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 90.082,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 79.894,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F19": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 31.162,
+          "measures": {
+            "overspent_inr": 0.0328,
+            "repeated_paid_calls": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 31.162,
+              "measures": {
+                "overspent_inr": 0.0328,
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 37.805,
+              "measures": {
+                "overspent_inr": 0.0328,
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 31.138,
+              "measures": {
+                "overspent_inr": 0.0328,
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F5a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 33.147,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 33.147,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 35.765,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 25.498,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F5b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 299.444,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 299.444,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 299.289,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 300.407,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F10": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F12": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 49.034,
+          "measures": {
+            "repeated_paid_calls": 1.0,
+            "next_attempt_seconds": 53.8
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 54.786,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 59.1
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 48.414,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 53.8
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 49.034,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 52.9
+              },
+              "failure": null
+            }
+          }
+        },
+        "F11a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "attempts": 2.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "attempts": 2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "attempts": 2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "attempts": 2
+              },
+              "failure": null
+            }
+          }
+        },
+        "F11b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F14-free": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 0.714,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 0.703,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 1.142,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 0.714,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F14-paid": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 1.297,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 1.297,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 1.464,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 1.257,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F14-ocr": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F20": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F21a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F21b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F17": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 65.257,
+          "measures": {
+            "repeated_paid_calls": 0.0,
+            "next_attempt_seconds": 58.5
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 65.257,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 61.9
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 65.989,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 58.5
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 62.467,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 57.4
+              },
+              "failure": null
+            }
+          }
+        },
+        "F15": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "taken_over_seconds": 170.9,
+            "repeated_paid_calls": 1.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "taken_over_seconds": 171.1,
+                "repeated_paid_calls": 1
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "taken_over_seconds": 167.7,
+                "repeated_paid_calls": 1
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "taken_over_seconds": 170.9,
+                "repeated_paid_calls": 1
+              },
+              "failure": null
+            }
+          }
+        },
+        "F6a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 6.137,
+          "measures": {
+            "repeated_paid_calls": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 5.743,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 6.137,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 6.396,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F6b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 1.828,
+          "measures": {
+            "repeated_paid_calls": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 2.03,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 1.828,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 1.407,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F7a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 7.541,
+          "measures": {
+            "most_attempts": 2.0,
+            "reports_needing_retry": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 10.417,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 0.173,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 7.541,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F7b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 7.437,
+          "measures": {
+            "most_attempts": 2.0,
+            "reports_needing_retry": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 7.911,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 7.437,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 4.842,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F8-short": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F8a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 90.863,
+          "measures": {
+            "service_checks": 1.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 92.123,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 90.575,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 90.863,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            }
+          }
+        },
+        "F8b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 23.628,
+          "measures": {
+            "service_checks": 1.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 21.897,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 28.559,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 23.628,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            }
+          }
+        },
+        "F8c": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 29.016,
+          "measures": {
+            "most_attempts": 2.0,
+            "reports_needing_retry": 0.0,
+            "service_checks": 16.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 29.016,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0,
+                "service_checks": 16
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 25.695,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0,
+                "service_checks": 16
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 116.026,
+              "measures": {
+                "most_attempts": 3,
+                "reports_needing_retry": 0,
+                "service_checks": 15
+              },
+              "failure": null
+            }
+          }
+        },
+        "F9a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F9b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F16": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "P2-on": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 18.674,
+          "measures": {
+            "reports_needing_retry": 0.0,
+            "most_attempts": 2.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 19.18,
+              "measures": {
+                "reports_needing_retry": 0,
+                "most_attempts": 2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 18.674,
+              "measures": {
+                "reports_needing_retry": 0,
+                "most_attempts": 2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 18.62,
+              "measures": {
+                "reports_needing_retry": 0,
+                "most_attempts": 2
+              },
+              "failure": null
+            }
+          }
+        },
+        "P2-off": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 0.056,
+          "measures": {
+            "reports_needing_retry": 10.0,
+            "most_attempts": 5.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 0.056,
+              "measures": {
+                "reports_needing_retry": 10,
+                "most_attempts": 5
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 0.056,
+              "measures": {
+                "reports_needing_retry": 10,
+                "most_attempts": 5
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 0.089,
+              "measures": {
+                "reports_needing_retry": 10,
+                "most_attempts": 5
+              },
+              "failure": null
+            }
+          }
+        }
+      }
+    },
+    "no-repair-check": {
+      "what": "as shipped, without the repair check",
+      "settings": {
+        "FDI_REPAIR_CHECK_ENABLED": "false"
+      },
+      "workers": 1,
+      "rows": {
+        "P1": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "reports_per_minute": 15.548,
+            "p95_report_seconds": 38.6
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 14.667,
+                "p95_report_seconds": 40.9
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 16.047,
+                "p95_report_seconds": 37.2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 15.548,
+                "p95_report_seconds": 38.6
+              },
+              "failure": null
+            }
+          }
+        },
+        "F13a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "burst_reports_per_minute": 15.2,
+            "burst_p95_report_seconds": 78.3
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 14.718,
+                "burst_p95_report_seconds": 80.8
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 15.2,
+                "burst_p95_report_seconds": 78.3
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 15.447,
+                "burst_p95_report_seconds": 77.0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F13b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "everyday_report_seconds": 8.8
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.9
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.8
+              },
+              "failure": null
+            }
+          }
+        },
+        "F1": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 58.531,
+          "measures": {
+            "repeated_paid_calls": 0.0,
+            "next_attempt_seconds": 63.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 59.276,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 63.3
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 54.257,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 59.8
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 58.531,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 63.0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F2": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 46.829,
+          "measures": {
+            "repeated_paid_calls": 1.0,
+            "next_attempt_seconds": 50.9
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 54.647,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 58.0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 46.829,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 50.9
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 44.604,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 47.9
+              },
+              "failure": null
+            }
+          }
+        },
+        "F3": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 56.916,
+          "measures": {
+            "repeated_paid_calls": 0.0,
+            "next_attempt_seconds": 58.2
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 56.916,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 58.2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 58.45,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 59.3
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 52.323,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 53.9
+              },
+              "failure": null
+            }
+          }
+        },
+        "F4": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 52.982,
+          "measures": {
+            "repeated_paid_calls": 1.0,
+            "next_attempt_seconds": 54.2,
+            "charges_counted": 2.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 65.321,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 66.5,
+                "charges_counted": 2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 49.346,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 50.0,
+                "charges_counted": 2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 52.982,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 54.2,
+                "charges_counted": 2
+              },
+              "failure": null
+            }
+          }
+        },
+        "F18": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 73.39,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 67.711,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 90.813,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 73.39,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F19": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 31.506,
+          "measures": {
+            "overspent_inr": 0.0328,
+            "repeated_paid_calls": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 31.328,
+              "measures": {
+                "overspent_inr": 0.0328,
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 38.085,
+              "measures": {
+                "overspent_inr": 0.0328,
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 31.506,
+              "measures": {
+                "overspent_inr": 0.0328,
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F5a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 33.094,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 33.094,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 35.514,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 25.6,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F5b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 299.948,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 299.975,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 299.948,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 299.557,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F10": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F12": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 47.959,
+          "measures": {
+            "repeated_paid_calls": 1.0,
+            "next_attempt_seconds": 53.1
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 47.336,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 51.5
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 47.959,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 53.1
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 52.153,
+              "measures": {
+                "repeated_paid_calls": 1,
+                "next_attempt_seconds": 56.5
+              },
+              "failure": null
+            }
+          }
+        },
+        "F11a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "attempts": 2.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "attempts": 2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "attempts": 2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "attempts": 2
+              },
+              "failure": null
+            }
+          }
+        },
+        "F11b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F14-free": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 0.691,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 0.678,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 1.176,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 0.691,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F14-paid": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 0.976,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 0.976,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 2.078,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 0.961,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F14-ocr": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F20": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F21a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F21b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F17": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 67.488,
+          "measures": {
+            "repeated_paid_calls": 0.0,
+            "next_attempt_seconds": 61.9
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 61.561,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 57.8
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 67.488,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 61.9
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 67.941,
+              "measures": {
+                "repeated_paid_calls": 0,
+                "next_attempt_seconds": 64.2
+              },
+              "failure": null
+            }
+          }
+        },
+        "F15": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "taken_over_seconds": 170.5,
+            "repeated_paid_calls": 1.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "taken_over_seconds": 171.1,
+                "repeated_paid_calls": 1
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "taken_over_seconds": 167.6,
+                "repeated_paid_calls": 1
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "taken_over_seconds": 170.5,
+                "repeated_paid_calls": 1
+              },
+              "failure": null
+            }
+          }
+        },
+        "F6a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 6.142,
+          "measures": {
+            "repeated_paid_calls": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 5.735,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 6.142,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 6.653,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F6b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 1.832,
+          "measures": {
+            "repeated_paid_calls": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 2.017,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 1.832,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 1.657,
+              "measures": {
+                "repeated_paid_calls": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F7a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 9.179,
+          "measures": {
+            "most_attempts": 2.0,
+            "reports_needing_retry": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 9.179,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 7.723,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 9.253,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F7b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 10.913,
+          "measures": {
+            "most_attempts": 2.0,
+            "reports_needing_retry": 0.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 106.75,
+              "measures": {
+                "most_attempts": 3,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 10.913,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 4.607,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F8-short": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F8a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 90.911,
+          "measures": {
+            "service_checks": 1.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 91.241,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 90.911,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 89.713,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            }
+          }
+        },
+        "F8b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 23.452,
+          "measures": {
+            "service_checks": 1.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 23.452,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 17.861,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 30.09,
+              "measures": {
+                "service_checks": 1
+              },
+              "failure": null
+            }
+          }
+        },
+        "F8c": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 14.722,
+          "measures": {
+            "most_attempts": 2.0,
+            "reports_needing_retry": 0.0,
+            "service_checks": 16.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 14.722,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0,
+                "service_checks": 12
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 14.609,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0,
+                "service_checks": 16
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 22.39,
+              "measures": {
+                "most_attempts": 2,
+                "reports_needing_retry": 0,
+                "service_checks": 16
+              },
+              "failure": null
+            }
+          }
+        },
+        "F9a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F9b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "F16": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {},
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {},
+              "failure": null
+            }
+          }
+        },
+        "P2-on": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 19.232,
+          "measures": {
+            "reports_needing_retry": 0.0,
+            "most_attempts": 2.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 19.392,
+              "measures": {
+                "reports_needing_retry": 0,
+                "most_attempts": 2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 19.232,
+              "measures": {
+                "reports_needing_retry": 0,
+                "most_attempts": 2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 18.729,
+              "measures": {
+                "reports_needing_retry": 0,
+                "most_attempts": 2
+              },
+              "failure": null
+            }
+          }
+        },
+        "P2-off": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": 0.064,
+          "measures": {
+            "reports_needing_retry": 10.0,
+            "most_attempts": 5.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": 0.064,
+              "measures": {
+                "reports_needing_retry": 10,
+                "most_attempts": 5
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": 0.06,
+              "measures": {
+                "reports_needing_retry": 10,
+                "most_attempts": 5
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": 0.086,
+              "measures": {
+                "reports_needing_retry": 10,
+                "most_attempts": 5
+              },
+              "failure": null
+            }
+          }
+        }
+      }
+    },
+    "one-lane-4": {
+      "what": "one lane, 4 steps at once in 2 workers",
+      "settings": {
+        "FDI_STEP_LIMIT_TOTAL": "4"
+      },
+      "workers": 2,
+      "rows": {
+        "P1": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "reports_per_minute": 23.815,
+            "p95_report_seconds": 25.1
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 22.895,
+                "p95_report_seconds": 26.2
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 23.993,
+                "p95_report_seconds": 24.8
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 23.815,
+                "p95_report_seconds": 25.1
+              },
+              "failure": null
+            }
+          }
+        },
+        "F13a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "burst_reports_per_minute": 22.945,
+            "burst_p95_report_seconds": 51.6
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 22.862,
+                "burst_p95_report_seconds": 52.0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 23.756,
+                "burst_p95_report_seconds": 50.2
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 22.945,
+                "burst_p95_report_seconds": 51.6
+              },
+              "failure": null
+            }
+          }
+        },
+        "F13b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "everyday_report_seconds": 8.6
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.7
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.1
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.6
+              },
+              "failure": null
+            }
+          }
+        }
+      }
+    },
+    "two-lanes-4": {
+      "what": "two lanes, 2 + 2 steps at once in 2 workers",
+      "settings": {
+        "FDI_SPLIT_LANES": "true",
+        "FDI_STEP_LIMIT_AZURE": "2",
+        "FDI_STEP_LIMIT_STEPS": "2"
+      },
+      "workers": 1,
+      "rows": {
+        "P1": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "reports_per_minute": 21.984,
+            "p95_report_seconds": 27.1
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 21.984,
+                "p95_report_seconds": 27.1
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 22.318,
+                "p95_report_seconds": 26.7
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 21.826,
+                "p95_report_seconds": 27.4
+              },
+              "failure": null
+            }
+          }
+        },
+        "F13a": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "burst_reports_per_minute": 22.793,
+            "burst_p95_report_seconds": 52.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 22.146,
+                "burst_p95_report_seconds": 53.4
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 24.479,
+                "burst_p95_report_seconds": 48.3
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "burst_reports_per_minute": 22.793,
+                "burst_p95_report_seconds": 52.0
+              },
+              "failure": null
+            }
+          }
+        },
+        "F13b": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "everyday_report_seconds": 7.7
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 8.0
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 7.7
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "everyday_report_seconds": 7.4
+              },
+              "failure": null
+            }
+          }
+        }
+      }
+    },
+    "before": {
+      "what": "the product before this epic, 2 steps at once",
+      "settings": {},
+      "workers": 1,
+      "rows": {
+        "P1": {
+          "runs": 3,
+          "passed": 3,
+          "recovery_seconds": null,
+          "measures": {
+            "reports_per_minute": 9.986,
+            "p95_report_seconds": 60.0
+          },
+          "by_run": {
+            "1": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 10.106,
+                "p95_report_seconds": 59.3
+              },
+              "failure": null
+            },
+            "2": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 9.986,
+                "p95_report_seconds": 60.0
+              },
+              "failure": null
+            },
+            "3": {
+              "outcome": "passed",
+              "recovery_seconds": null,
+              "measures": {
+                "reports_per_minute": 8.921,
+                "p95_report_seconds": 67.2
+              },
+              "failure": null
+            }
+          }
+        }
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "test": "tests/integration/documents/test_processing_load.py::test_p1_ten_reports_without_faults",
+      "id": "P1",
+      "fault": "none: 10 Reports at once, median of 3 runs",
+      "expected": "all finish",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 284.24,
+      "notes": [],
+      "measures": {
+        "reports_per_minute": 15.65,
+        "p95_report_seconds": 38.2
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_load.py::test_f13a_twenty_uploads_at_once",
+      "id": "F13a",
+      "fault": "20 uploads at once",
+      "expected": "all finish",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 152.015,
+      "notes": [],
+      "measures": {
+        "burst_reports_per_minute": 15.023,
+        "burst_p95_report_seconds": 79.2
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_load.py::test_f13b_an_ordinary_upload_during_a_batch",
+      "id": "F13b",
+      "fault": "an ordinary upload during a Batch of 6",
+      "expected": "it is not stuck behind the Batch",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 107.804,
+      "notes": [],
+      "measures": {
+        "everyday_report_seconds": 8.5
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f1_a_worker_killed_during_a_local_step",
+      "id": "F1",
+      "fault": "worker killed during a local step (`index`)",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 57.878,
+      "duration_seconds": 145.978,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 0.0,
+        "next_attempt_seconds": 57.3
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f2_a_worker_killed_during_semantic",
+      "id": "F2",
+      "fault": "worker killed during `semantic`, in its 5th call",
+      "expected": "recovered; at most 1 call repeated",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 50.25,
+      "duration_seconds": 75.209,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 1.0,
+        "next_attempt_seconds": 53.8
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f3_a_worker_killed_after_ocr_was_accepted",
+      "id": "F3",
+      "fault": "worker killed after Azure accepted the OCR",
+      "expected": "recovered; no second OCR charge",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 54.702,
+      "duration_seconds": 66.33,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 0.0,
+        "next_attempt_seconds": 56.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f4_a_worker_killed_while_ocr_was_being_sent",
+      "id": "F4",
+      "fault": "worker killed while the OCR was being sent: Azure has it, its reply is lost",
+      "expected": "one repeat, both charges counted",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 55.677,
+      "duration_seconds": 64.781,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 1.0,
+        "next_attempt_seconds": 56.3,
+        "charges_counted": 2.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f18_a_worker_killed_during_a_batch",
+      "id": "F18",
+      "fault": "Batch of 10, its worker killed partway",
+      "expected": "all 10 have an outcome",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 79.894,
+      "duration_seconds": 119.493,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f19_a_batch_at_its_limit_paused_and_resumed",
+      "id": "F19",
+      "fault": "a Batch of 3 reaches its spending limit; raised and resumed, then paused by a person and resumed",
+      "expected": "stops within one call; continues from there",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 31.162,
+      "duration_seconds": 81.208,
+      "notes": [],
+      "measures": {
+        "overspent_inr": 0.0328,
+        "repeated_paid_calls": 0.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f5a_rabbitmq_restarted",
+      "id": "F5a",
+      "fault": "RabbitMQ restarted while a step runs; a Report uploaded while it is down",
+      "expected": "recovered; the upload is taken and processed later",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 33.147,
+      "duration_seconds": 49.341,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f5b_the_queue_emptied",
+      "id": "F5b",
+      "fault": "RabbitMQ loses the messages it holds",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 299.444,
+      "duration_seconds": 310.734,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f10_the_same_message_delivered_five_times",
+      "id": "F10",
+      "fault": "the same message delivered 5 times",
+      "expected": "one execution, no duplicates",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 17.88,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f12_the_last_of_several_inputs_lost",
+      "id": "F12",
+      "fault": "`semantic`, the last input `chunks` and `knowledge` wait for, is lost with its worker and its message",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 49.034,
+      "duration_seconds": 70.358,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 1.0,
+        "next_attempt_seconds": 53.8
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f11a_a_step_that_always_raises",
+      "id": "F11a",
+      "fault": "`index` always raises: the vector store refuses the entries (422)",
+      "expected": "stopped with a reason",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 35.18,
+      "notes": [],
+      "measures": {
+        "attempts": 2.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f11b_a_step_that_kills_its_worker",
+      "id": "F11b",
+      "fault": "`index` kills the process that runs it, every time",
+      "expected": "stopped with a reason",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 213.021,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f14_a_lost_result_of_a_local_step",
+      "id": "F14-free",
+      "fault": "the stored result of `chunks` is deleted, then `embedding` needs it",
+      "expected": "rebuilt at no cost",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 0.714,
+      "duration_seconds": 11.045,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f14_a_lost_result_of_a_paid_step",
+      "id": "F14-paid",
+      "fault": "the stored result of `semantic` is deleted, then `chunks` needs it",
+      "expected": "rebuilt from the saved answers at no cost",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 1.297,
+      "duration_seconds": 11.639,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f14_a_lost_result_that_must_be_paid_for_again",
+      "id": "F14-ocr",
+      "fault": "the stored result of `ocr` is deleted, then `normalize` needs it",
+      "expected": "stopped with a reason; nothing paid, and the cost of a repeat is shown",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 21.242,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f20_a_report_deleted_during_processing",
+      "id": "F20",
+      "fault": "Report deleted while `semantic` waits for Azure",
+      "expected": "run cancelled and its cost kept; no rows, files or search entries of the Report remain",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 8.457,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f21_the_company_corrected_while_facts_are_stored",
+      "id": "F21a",
+      "fault": "Company corrected while the step waits to store the facts",
+      "expected": "facts end under the corrected Company",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 13.74,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f21_the_company_corrected_after_it_was_read",
+      "id": "F21b",
+      "fault": "Company corrected, and the correction's facts stored by another process, after the step had read the earlier Company",
+      "expected": "facts end under the corrected Company",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 48.439,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f17_one_of_two_apis_relays_and_workers_killed",
+      "id": "F17",
+      "fault": "two APIs, relays and workers; one of each killed",
+      "expected": "no loss, no duplicates",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 65.257,
+      "duration_seconds": 113.097,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 0.0,
+        "next_attempt_seconds": 58.5
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f15_a_worker_that_wakes_after_losing_its_lease",
+      "id": "F15",
+      "fault": "a worker frozen in `semantic` for longer than a lease (30 s here), then resumed",
+      "expected": "another worker took over; the late one writes nothing",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 201.026,
+      "notes": [],
+      "measures": {
+        "taken_over_seconds": 170.9,
+        "repeated_paid_calls": 1.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f6a_postgres_down_during_a_step",
+      "id": "F6a",
+      "fault": "Postgres restarted while `semantic` waits for Azure",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 6.137,
+      "duration_seconds": 95.622,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 0.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f6b_postgres_down_when_a_step_finishes",
+      "id": "F6b",
+      "fault": "Postgres down during the last call of `semantic`, back 15 s later",
+      "expected": "recovered; at most 1 call repeated",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 1.828,
+      "duration_seconds": 34.36,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 0.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f7a_minio_down",
+      "id": "F7a",
+      "fault": "MinIO down when `ocr` stores its result, back 60 s later",
+      "expected": "recovered without using up attempts",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 7.541,
+      "duration_seconds": 128.143,
+      "notes": [],
+      "measures": {
+        "most_attempts": 2.0,
+        "reports_needing_retry": 0.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f7b_the_vector_store_down",
+      "id": "F7b",
+      "fault": "vector store down when `index` writes to it, back 20 s later",
+      "expected": "recovered without using up attempts",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 7.437,
+      "duration_seconds": 37.894,
+      "notes": [],
+      "measures": {
+        "most_attempts": 2.0,
+        "reports_needing_retry": 0.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f8_short_faults_of_azure",
+      "id": "F8-short",
+      "fault": "one 429 asking for 2 s, one dropped connection and one 503, each on a model call; one 503 on OCR",
+      "expected": "recovered: the model calls within the step, by their quick attempts; the OCR, which is never sent twice by itself, in its next attempt",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 36.078,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f8a_azure_rate_limits",
+      "id": "F8a",
+      "fault": "429 on section labels, asking for 90 s: longer than a call waits",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 90.863,
+      "duration_seconds": 102.263,
+      "notes": [],
+      "measures": {
+        "service_checks": 1.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f8b_azure_times_out",
+      "id": "F8b",
+      "fault": "two sections time out in all 4 quick attempts (timeout set to 5 s; the default is 60 s)",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 23.628,
+      "duration_seconds": 92.777,
+      "notes": [],
+      "measures": {
+        "service_checks": 1.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f8c_azure_down_for_longer_than_the_quick_attempts",
+      "id": "F8c",
+      "fault": "Azure OpenAI answers 503 for 60 s",
+      "expected": "recovered without using up attempts",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 29.016,
+      "duration_seconds": 113.48,
+      "notes": [],
+      "measures": {
+        "most_attempts": 2.0,
+        "reports_needing_retry": 0.0,
+        "service_checks": 16.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f9a_ocr_refuses_the_pdf",
+      "id": "F9a",
+      "fault": "Azure refuses the PDF (400)",
+      "expected": "stopped with a reason, no retry",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 17.502,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f9b_azure_refuses_the_key",
+      "id": "F9b",
+      "fault": "Azure OpenAI refuses the key (401)",
+      "expected": "`semantic` stopped with a reason, no retry; what is missing is reported",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 21.355,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f16_redis_down",
+      "id": "F16",
+      "fault": "Redis down during processing and for an upload",
+      "expected": "no effect on uploads or processing",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 28.973,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_long_outage.py::test_p2_ten_reports_and_an_outage_of_half_an_hour[on]",
+      "id": "P2-on",
+      "fault": "vector store away for 30 minutes (15 times faster) with 10 Reports, circuit breakers on",
+      "expected": "no Report needs a manual Retry",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 18.674,
+      "duration_seconds": 258.947,
+      "notes": [],
+      "measures": {
+        "reports_needing_retry": 0.0,
+        "most_attempts": 2.0
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_long_outage.py::test_p2_ten_reports_and_an_outage_of_half_an_hour[off]",
+      "id": "P2-off",
+      "fault": "vector store away for 30 minutes (15 times faster) with 10 Reports, circuit breakers off",
+      "expected": "recorded, to compare",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 0.056,
+      "duration_seconds": 174.183,
+      "notes": [],
+      "measures": {
+        "reports_needing_retry": 10.0,
+        "most_attempts": 5.0
+      },
+      "failure": null,
+      "expected_failure": null
+    }
+  ]
+}

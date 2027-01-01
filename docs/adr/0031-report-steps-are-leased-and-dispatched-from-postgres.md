@@ -35,12 +35,10 @@ Until E2 (#15), a step of a Report existed only as a message in RabbitMQ until a
 
 ## Measured
 
-<!-- MEASURED: fill in from docs/operations/failure-matrix/<date>-e2-after.md (#232) -->
-
-Before: 8 of 32 failure scenarios passed. After: _to be measured_. What the measurements decide, by the rule that a part stays only if it helps:
+Before: 8 of 32 failure scenarios passed. After: 36 of 36, in each of 3 runs, and ten Reports at once are done 63% faster ([the measurements](../operations/failure-matrix/2027-01-02-e2-after.md), with a fake Azure). What they decide, by the rule that a part stays only if it helps:
 
 | Part | Result | Decision |
 |---|---|---|
-| Two lanes | _to be measured_ | _the owner's_ |
-| Repair check | _to be measured_ | _the owner's_ |
-| Circuit breakers | One run (#219): 0 of 10 Reports needed a Retry with them, 10 of 10 without | _the owner's_ |
+| Two lanes | With 4 places both times, ten Reports at once are 7% slower, and an upload during a Batch is done 8% sooner | Open: the owner's |
+| Repair check | No clear difference in speed. No scenario needs it: all pass without it too | Open: the owner's |
+| Circuit breakers | Half an hour's outage: 0 of 10 Reports needed a Retry with them, 10 of 10 without | They stay |

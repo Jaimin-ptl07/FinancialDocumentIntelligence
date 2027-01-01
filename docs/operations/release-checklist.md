@@ -22,7 +22,7 @@ From this release (#216 to #232, migrations 0041 to 0048) a Report's work is row
 
 ### Deploy it, in this order
 
-The same list for the laptop and for production. Use Git Bash on Windows: PowerShell 5.1 damages a dump that is redirected to a file.
+The same list for the laptop and for production. It was [rehearsed](report-processing.md#the-deploy-rehearsed), with the way back, on made-up data. Use Git Bash on Windows: PowerShell 5.1 damages a dump that is redirected to a file.
 
 | | Laptop | Production |
 |---|---|---|
