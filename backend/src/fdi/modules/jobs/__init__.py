@@ -24,7 +24,7 @@ if TYPE_CHECKING:
         RateLimitsDep,
     )
     from fdi.modules.jobs.dispatch import FactProjectionDispatcher, StageDispatcher
-    from fdi.modules.jobs.leases import LeaseKeeper, renewal_interval
+    from fdi.modules.jobs.leases import LeaseKeeper, LeaseThread, renewal_interval
     from fdi.modules.jobs.limits import (
         EXPOSED_HEADERS,
         UPLOADS,
@@ -73,6 +73,7 @@ _EXPORTS: dict[str, str] = {
     "FactProjectionDispatcher": "fdi.modules.jobs.dispatch",
     "StageDispatcher": "fdi.modules.jobs.dispatch",
     "LeaseKeeper": "fdi.modules.jobs.leases",
+    "LeaseThread": "fdi.modules.jobs.leases",
     "renewal_interval": "fdi.modules.jobs.leases",
     "EXPOSED_HEADERS": "fdi.modules.jobs.limits",
     "RateLimits": "fdi.modules.jobs.limits",
@@ -143,6 +144,7 @@ __all__ = [
     "JobView",
     "LeaseKeeper",
     "LeaseLost",
+    "LeaseThread",
     "OutboxDispatcher",
     "OutboxPublisher",
     "OutboxRepository",
