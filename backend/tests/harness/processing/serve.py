@@ -3,6 +3,9 @@
 It starts the harness with a fake Azure, prints what the web app and the browser test
 (`frontend/e2e/report-processing.spec.ts`) need, and runs until Ctrl+C. The first PDF
 sent to OCR is refused, every later one is read.
+
+WARNING: for short tests only. The password and the signing secret are fixed and public, and
+the fake Azure listens on every interface of this machine.
 """
 
 import asyncio
