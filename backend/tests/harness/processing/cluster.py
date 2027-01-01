@@ -327,9 +327,8 @@ class Cluster:
 
     async def take_back_messages(self) -> None:
         """Make RabbitMQ put back in the queue what a killed worker held. It closes
-        every connection; those alive connect again. By itself it waits for missed
-        heartbeats, over two minutes, unless the worker starts again sooner: nobody
-        tells it that a container is gone."""
+        every connection; those alive connect again. By itself it may do so
+        within seconds, or not until heartbeats are missed: more than 150 s were seen."""
         await asyncio.to_thread(
             execute, self._services["rabbitmq"].get_wrapped_container(),
             ("rabbitmqctl", "close_all_connections", "the worker is gone"))

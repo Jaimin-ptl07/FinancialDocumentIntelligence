@@ -1,5 +1,38 @@
 {
   "generated_at": "2027-01-01T10:29:36.778737+00:00",
+  "parts": [
+    {
+      "part": "load",
+      "started_at": "2027-01-01T09:16:44+00:00",
+      "ended_at": "2027-01-01T09:41:04.523121+00:00",
+      "scenarios": 2
+    },
+    {
+      "part": "cluster",
+      "started_at": "2027-01-01T09:41:11+00:00",
+      "ended_at": "2027-01-01T09:43:33.616150+00:00",
+      "scenarios": 1
+    },
+    {
+      "part": "outages",
+      "started_at": "2027-01-01T09:43:36+00:00",
+      "ended_at": "2027-01-01T10:01:11.452558+00:00",
+      "scenarios": 11
+    },
+    {
+      "part": "failures",
+      "started_at": "2027-01-01T10:01:14+00:00",
+      "ended_at": "2027-01-01T10:29:36.778737+00:00",
+      "scenarios": 18
+    },
+    {
+      "part": "f11a",
+      "started_at": "2027-01-01T10:30:34+00:00",
+      "ended_at": "2027-01-01T10:33:34.353703+00:00",
+      "scenarios": 1,
+      "note": "replaces the row F11a of the part 'failures'"
+    }
+  ],
   "scenarios": [
     {
       "test": "tests/integration/documents/test_processing_load.py::test_p1_ten_reports_without_faults",
